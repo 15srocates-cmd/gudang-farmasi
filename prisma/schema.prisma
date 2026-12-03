@@ -1,0 +1,430 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite" // Siap diganti ke "mysql" atau "postgresql" untuk produksi
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// A. AUTENTIKASI & AKSES
+// ==========================================
+
+model User {
+  id           Int      @id @default(autoincrement())
+  name         String
+  nip          String?
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  role         String   @default("petugas_gudang") // admin | apoteker | petugas_gudang | pimpinan
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  goodsReceiptsCreated GoodsReceipt[] @relation("GoodsReceiptCreator")
+  lplpoCreated         LplpoReport[]  @relation("LplpoCreator")
+  lplpoApproved        LplpoReport[]  @relation("LplpoApprover")
+  distributionsCreated Distribution[] @relation("DistributionCreator")
+  distributionsApproved Distribution[] @relation("DistributionApprover")
+  stockMovements       StockMovement[]
+  opnamesCreated       StockOpname[]  @relation("OpnameCreator")
+  opnamesApproved      StockOpname[]  @relation("OpnameApprover")
+  disposalsCreated     Disposal[]     @relation("DisposalCreator")
+  disposalsApproved    Disposal[]     @relation("DisposalApprover")
+
+  @@map("users")
+}
+
+// ==========================================
+// B. MASTER DATA
+// ==========================================
+
+model Category {
+  id        Int      @id @default(autoincrement())
+  code      String   @unique
+  name      String
+  type      String   // obat | bmhp | vaksin
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  items Item[]
+
+  @@map("categories")
+}
+
+model Unit {
+  id        Int      @id @default(autoincrement())
+  code      String   @unique
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  items Item[]
+
+  @@map("units")
+}
+
+model FundingSource {
+  id          Int      @id @default(autoincrement())
+  code        String   @unique
+  name        String
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  itemBatches   ItemBatch[]
+  goodsReceipts GoodsReceipt[]
+
+  @@map("funding_sources")
+}
+
+model StorageLocation {
+  id        Int      @id @default(autoincrement())
+  code      String   @unique
+  name      String
+  zone      String   @default("gudang_utama") // gudang_utama | cold_chain | narkotika | karantina
+  minTemp   Float?   @map("min_temp")
+  maxTemp   Float?   @map("max_temp")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  itemBatches       ItemBatch[]
+  goodsReceiptItems GoodsReceiptItem[]
+
+  @@map("storage_locations")
+}
+
+model Supplier {
+  id        Int      @id @default(autoincrement())
+  code      String   @unique
+  name      String
+  type      String   @default("pbf") // pbf | kemenkes | dinkes_prov | hibah
+  phone     String?
+  address   String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  goodsReceipts GoodsReceipt[]
+
+  @@map("suppliers")
+}
+
+model HealthFacility {
+  id        Int      @id @default(autoincrement())
+  code      String   @unique
+  name      String
+  type      String   @default("puskesmas") // puskesmas | pustu | rsud | klinik | program
+  district  String?
+  address   String?
+  picName   String?  @map("pic_name")
+  phone     String?
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  lplpoReports  LplpoReport[]
+  distributions Distribution[]
+
+  @@map("health_facilities")
+}
+
+model Item {
+  id             Int      @id @default(autoincrement())
+  code           String   @unique
+  name           String
+  genericName    String?  @map("generic_name")
+  categoryId     Int      @map("category_id")
+  unitId         Int      @map("unit_id")
+  isNarcotic     Boolean  @default(false) @map("is_narcotic")
+  isPsychotropic Boolean  @default(false) @map("is_psychotropic")
+  isColdChain    Boolean  @default(false) @map("is_cold_chain")
+  minStock       Int      @default(0) @map("min_stock")
+  description    String?
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  category          Category           @relation(fields: [categoryId], references: [id])
+  unit              Unit               @relation(fields: [unitId], references: [id])
+  batches           ItemBatch[]
+  stockMovements    StockMovement[]
+  goodsReceiptItems GoodsReceiptItem[]
+  lplpoItems        LplpoItem[]
+  distributionItems DistributionItem[]
+
+  @@index([name])
+  @@index([categoryId])
+  @@map("items")
+}
+
+// ==========================================
+// C. INVENTORI & BUKU BESAR STOK (KARTU STOK)
+// ==========================================
+
+model ItemBatch {
+  id                Int      @id @default(autoincrement())
+  itemId            Int      @map("item_id")
+  batchNumber       String   @map("batch_number")
+  expiredDate       DateTime @map("expired_date")
+  fundingSourceId   Int      @map("funding_source_id")
+  storageLocationId Int      @map("storage_location_id")
+  unitPrice         Float    @default(0) @map("unit_price")
+  qtyAvailable      Int      @default(0) @map("qty_available")
+  status            String   @default("active") // active | quarantine | expired | empty
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  item              Item               @relation(fields: [itemId], references: [id])
+  fundingSource     FundingSource      @relation(fields: [fundingSourceId], references: [id])
+  storageLocation   StorageLocation    @relation(fields: [storageLocationId], references: [id])
+  stockMovements    StockMovement[]
+  goodsReceiptItems GoodsReceiptItem[]
+  distributionItems DistributionItem[]
+  stockOpnameItems  StockOpnameItem[]
+  disposalItems     DisposalItem[]
+
+  @@unique([itemId, batchNumber, expiredDate, fundingSourceId, storageLocationId], name: "unique_batch_slot")
+  @@index([itemId, status, expiredDate], name: "idx_fefo_lookup")
+  @@index([expiredDate])
+  @@map("item_batches")
+}
+
+model StockMovement {
+  id              Int      @id @default(autoincrement())
+  itemId          Int      @map("item_id")
+  itemBatchId     Int      @map("item_batch_id")
+  movementType    String   @map("movement_type") // IN | OUT | ADJUSTMENT_IN | ADJUSTMENT_OUT | QUARANTINE | DISPOSAL | RETURN
+  referenceType   String   @map("reference_type") // goods_receipt | distribution | stock_opname | disposal | initial_seed
+  referenceId     Int      @map("reference_id")
+  referenceNumber String   @map("reference_number")
+  qtyChange       Int      @map("qty_change")
+  balanceBefore   Int      @map("balance_before")
+  balanceAfter    Int      @map("balance_after")
+  unitPrice       Float    @default(0) @map("unit_price")
+  notes           String?
+  createdBy       Int      @map("created_by")
+  movedAt         DateTime @default(now()) @map("moved_at")
+
+  item    Item      @relation(fields: [itemId], references: [id])
+  batch   ItemBatch @relation(fields: [itemBatchId], references: [id])
+  creator User      @relation(fields: [createdBy], references: [id])
+
+  @@index([itemId, movedAt])
+  @@index([itemBatchId, movedAt])
+  @@map("stock_movements")
+}
+
+// ==========================================
+// D. TRANSAKSI PENERIMAAN (INBOUND)
+// ==========================================
+
+model GoodsReceipt {
+  id              Int       @id @default(autoincrement())
+  receiptNumber   String    @unique @map("receipt_number")
+  receiptDate     DateTime  @map("receipt_date")
+  supplierId      Int       @map("supplier_id")
+  fundingSourceId Int       @map("funding_source_id")
+  invoiceNumber   String    @map("invoice_number")
+  status          String    @default("draft") // draft | posted | cancelled
+  notes           String?
+  createdBy       Int       @map("created_by")
+  postedAt        DateTime? @map("posted_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  supplier      Supplier           @relation(fields: [supplierId], references: [id])
+  fundingSource FundingSource      @relation(fields: [fundingSourceId], references: [id])
+  creator       User               @relation("GoodsReceiptCreator", fields: [createdBy], references: [id])
+  items         GoodsReceiptItem[]
+
+  @@map("goods_receipts")
+}
+
+model GoodsReceiptItem {
+  id                Int      @id @default(autoincrement())
+  goodsReceiptId    Int      @map("goods_receipt_id")
+  itemId            Int      @map("item_id")
+  storageLocationId Int      @map("storage_location_id")
+  batchNumber       String   @map("batch_number")
+  expiredDate       DateTime @map("expired_date")
+  qty               Int
+  unitPrice         Float    @default(0) @map("unit_price")
+  subtotal          Float    @default(0)
+  itemBatchId       Int?     @map("item_batch_id")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  goodsReceipt    GoodsReceipt    @relation(fields: [goodsReceiptId], references: [id], onDelete: Cascade)
+  item            Item            @relation(fields: [itemId], references: [id])
+  storageLocation StorageLocation @relation(fields: [storageLocationId], references: [id])
+  itemBatch       ItemBatch?      @relation(fields: [itemBatchId], references: [id])
+
+  @@map("goods_receipt_items")
+}
+
+// ==========================================
+// E. TRANSAKSI LPLPO & DISTRIBUSI SBBK (OUTBOUND)
+// ==========================================
+
+model LplpoReport {
+  id               Int       @id @default(autoincrement())
+  lplpoNumber      String    @unique @map("lplpo_number")
+  healthFacilityId Int       @map("health_facility_id")
+  periodMonth      Int       @map("period_month")
+  periodYear       Int       @map("period_year")
+  requestType      String    @default("rutin") @map("request_type") // rutin | cito
+  status           String    @default("draft") // draft | submitted | approved | distributed | completed
+  notes            String?
+  createdBy        Int       @map("created_by")
+  approvedBy       Int?      @map("approved_by")
+  approvedAt       DateTime? @map("approved_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  healthFacility HealthFacility @relation(fields: [healthFacilityId], references: [id])
+  creator        User           @relation("LplpoCreator", fields: [createdBy], references: [id])
+  approver       User?          @relation("LplpoApprover", fields: [approvedBy], references: [id])
+  items          LplpoItem[]
+  distributions  Distribution[]
+
+  @@map("lplpo_reports")
+}
+
+model LplpoItem {
+  id            Int      @id @default(autoincrement())
+  lplpoReportId Int      @map("lplpo_report_id")
+  itemId        Int      @map("item_id")
+  stockInitial  Int      @default(0) @map("stock_initial")
+  qtyReceived   Int      @default(0) @map("qty_received")
+  qtyUsed       Int      @default(0) @map("qty_used")
+  stockEnding   Int      @default(0) @map("stock_ending")
+  qtyRequested  Int      @default(0) @map("qty_requested")
+  qtyApproved   Int      @default(0) @map("qty_approved")
+  notes         String?
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  lplpoReport LplpoReport @relation(fields: [lplpoReportId], references: [id], onDelete: Cascade)
+  item        Item        @relation(fields: [itemId], references: [id])
+
+  @@map("lplpo_items")
+}
+
+model Distribution {
+  id               Int       @id @default(autoincrement())
+  sbbkNumber       String    @unique @map("sbbk_number")
+  distributionDate DateTime  @map("distribution_date")
+  healthFacilityId Int       @map("health_facility_id")
+  lplpoReportId    Int?      @map("lplpo_report_id")
+  status           String    @default("draft") // draft | packed | dispatched | received | cancelled
+  recipientName    String?   @map("recipient_name")
+  receivedAt       DateTime? @map("received_at")
+  notes            String?
+  createdBy        Int       @map("created_by")
+  approvedBy       Int?      @map("approved_by")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  healthFacility HealthFacility     @relation(fields: [healthFacilityId], references: [id])
+  lplpoReport    LplpoReport?       @relation(fields: [lplpoReportId], references: [id])
+  creator        User               @relation("DistributionCreator", fields: [createdBy], references: [id])
+  approver       User?              @relation("DistributionApprover", fields: [approvedBy], references: [id])
+  items          DistributionItem[]
+
+  @@map("distributions")
+}
+
+model DistributionItem {
+  id             Int      @id @default(autoincrement())
+  distributionId Int      @map("distribution_id")
+  itemId         Int      @map("item_id")
+  itemBatchId    Int      @map("item_batch_id")
+  qty            Int
+  unitPrice      Float    @default(0) @map("unit_price")
+  subtotal       Float    @default(0)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  distribution Distribution @relation(fields: [distributionId], references: [id], onDelete: Cascade)
+  item         Item         @relation(fields: [itemId], references: [id])
+  itemBatch    ItemBatch    @relation(fields: [itemBatchId], references: [id])
+
+  @@map("distribution_items")
+}
+
+// ==========================================
+// F. PENGENDALIAN STOK (OPNAME & PEMUSNAHAN)
+// ==========================================
+
+model StockOpname {
+  id           Int       @id @default(autoincrement())
+  opnameNumber String    @unique @map("opname_number")
+  opnameDate   DateTime  @map("opname_date")
+  status       String    @default("draft") // draft | submitted | approved
+  notes        String?
+  createdBy    Int       @map("created_by")
+  approvedBy   Int?      @map("approved_by")
+  approvedAt   DateTime? @map("approved_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  creator  User              @relation("OpnameCreator", fields: [createdBy], references: [id])
+  approver User?             @relation("OpnameApprover", fields: [approvedBy], references: [id])
+  items    StockOpnameItem[]
+
+  @@map("stock_opnames")
+}
+
+model StockOpnameItem {
+  id            Int      @id @default(autoincrement())
+  stockOpnameId Int      @map("stock_opname_id")
+  itemBatchId   Int      @map("item_batch_id")
+  systemQty     Int      @map("system_qty")
+  physicalQty   Int      @map("physical_qty")
+  differenceQty Int      @map("difference_qty")
+  reason        String?
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  stockOpname StockOpname @relation(fields: [stockOpnameId], references: [id], onDelete: Cascade)
+  itemBatch   ItemBatch   @relation(fields: [itemBatchId], references: [id])
+
+  @@map("stock_opname_items")
+}
+
+model Disposal {
+  id             Int       @id @default(autoincrement())
+  disposalNumber String    @unique @map("disposal_number")
+  disposalDate   DateTime  @map("disposal_date")
+  reason         String    // expired | damaged | recalled
+  status         String    @default("draft") // draft | approved
+  witnessNotes   String?   @map("witness_notes")
+  createdBy      Int       @map("created_by")
+  approvedBy     Int?      @map("approved_by")
+  approvedAt     DateTime? @map("approved_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  creator  User           @relation("DisposalCreator", fields: [createdBy], references: [id])
+  approver User?          @relation("DisposalApprover", fields: [approvedBy], references: [id])
+  items    DisposalItem[]
+
+  @@map("disposals")
+}
+
+model DisposalItem {
+  id          Int      @id @default(autoincrement())
+  disposalId  Int      @map("disposal_id")
+  itemBatchId Int      @map("item_batch_id")
+  qty         Int
+  unitPrice   Float    @default(0) @map("unit_price")
+  notes       String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  disposal  Disposal  @relation(fields: [disposalId], references: [id], onDelete: Cascade)
+  itemBatch ItemBatch @relation(fields: [itemBatchId], references: [id])
+
+  @@map("disposal_items")
+}
